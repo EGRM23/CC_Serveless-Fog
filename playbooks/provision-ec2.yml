@@ -1,0 +1,92 @@
+- name: Create EC2 and IAM
+  hosts: localhost
+  connection: local
+  gather_facts: no
+  vars_files:
+    - ../vars/aws-vars.yml
+
+  collections:
+    - amazon.aws
+
+  tasks:
+  - name: Create IAM role
+    amazon.aws.iam_role:
+      name: fog-node-role
+      assume_role_policy_document: |
+        {
+          "Version": "2012-10-17",
+          "Statement": [{
+            "Effect": "Allow",
+            "Principal": {"Service": "ec2.amazonaws.com"},
+            "Action": "sts:AssumeRole"
+          }]
+        }
+      state: present
+
+  - name: Create IAM policy
+    amazon.aws.iam_policy:
+      iam_type: role
+      iam_name: fog-node-role
+      policy_name: fog-policy
+      policy_json: |
+        {
+          "Version": "2012-10-17",
+          "Statement": [{
+            "Effect": "Allow",
+            "Action": [
+              "execute-api:Invoke",
+              "logs:*"
+            ],
+            "Resource": "*"
+          }]
+        }
+      state: present
+  
+  - name: Create instance profile
+    amazon.aws.iam_instance_profile:
+      name: fog-node-profile
+      role: fog-node-role
+      state: present
+
+  - name: Create security group
+    amazon.aws.ec2_security_group:
+      name: fog-sg
+      description: Security group for Fog Node
+      region: "{{ aws_region }}"
+      rules:
+        - proto: tcp
+          ports:
+            - 22
+          cidr_ip: 0.0.0.0/0
+      state: present
+
+  - name: Check if SSH public key exists
+    stat:
+      path: "~/.ssh/{{ key_name }}.pub"
+    register: ssh_key_file
+
+  - name: Import SSH key pair for Fog Node (optional)
+    amazon.aws.ec2_key:
+      name: "{{ key_name }}"
+      key_material: "{{ lookup('file', '~/.ssh/' ~ key_name ~ '.pub') }}"
+      region: "{{ aws_region }}"
+      state: present
+    when: lookup('file', '~/.ssh/' ~ key_name ~ '.pub', errors='ignore') != ''
+
+  - name: Launch EC2 instance
+    amazon.aws.ec2_instance:
+      name: "{{ instance_name }}"
+      key_name: "{{ key_name }}"
+      instance_type: "{{ instance_type }}"
+      image_id: "{{ ec2_ami }}"
+      region: "{{ aws_region }}"
+      security_group: fog-sg
+      iam_instance_profile: fog-node-profile
+      wait: yes
+      tags:
+        Name: "{{ instance_name }}"
+    register: ec2_output
+
+  - name: Show public IP
+    debug:
+      msg: "Fog Node IP: {{ ec2_output.instances[0].public_ip_address }}"

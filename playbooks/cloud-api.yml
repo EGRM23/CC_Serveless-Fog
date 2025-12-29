@@ -1,0 +1,79 @@
+---
+- name: Provision API Gateway for Fog Alerts (using AWS CLI)
+  hosts: localhost
+  connection: local
+  gather_facts: no
+  vars_files:
+    - ../vars/aws-vars.yml
+
+  tasks:
+
+    # ----------------------------
+    # Crear API Gateway HTTP
+    # ----------------------------
+    - name: Create HTTP API
+      shell: |
+        aws apigatewayv2 create-api \
+          --name fog-alerts-api \
+          --protocol-type HTTP \
+          --region {{ aws_region }} \
+          --query "ApiId" \
+          --output text
+      register: api_id
+      changed_when: api_id.stdout != ""
+
+    - name: Show API ID
+      debug:
+        msg: "Created API Gateway with ID: {{ api_id.stdout }}"
+
+    # ----------------------------
+    # Crear integración Lambda → API Gateway
+    # ----------------------------
+    - name: Create Lambda integration
+      shell: |
+        aws apigatewayv2 create-integration \
+          --api-id {{ api_id.stdout }} \
+          --integration-type AWS_PROXY \
+          --integration-uri arn:aws:lambda:{{ aws_region }}:{{ aws_account_id }}:function:process_fog_event \
+          --integration-method POST \
+          --payload-format-version 2.0 \
+          --region {{ aws_region }} \
+          --query "IntegrationId" \
+          --output text
+      register: integration_id
+
+    - name: Show Integration ID
+      debug:
+        msg: "Created Integration with ID: {{ integration_id.stdout }}"
+
+    # ----------------------------
+    # Crear ruta POST /alerts
+    # ----------------------------
+    - name: Create POST /alerts route
+      shell: |
+        aws apigatewayv2 create-route \
+          --api-id {{ api_id.stdout }} \
+          --route-key "POST /alerts" \
+          --target "integrations/{{ integration_id.stdout }}" \
+          --region {{ aws_region }}
+      register: route
+
+    - name: Show route info
+      debug:
+        msg: "Route created: {{ route }}"
+
+    # ----------------------------
+    # Deploy API
+    # ----------------------------
+    - name: Deploy API Gateway
+      shell: |
+        aws apigatewayv2 create-stage \
+          --api-id {{ api_id.stdout }} \
+          --stage-name prod \
+          --auto-deploy \
+          --region {{ aws_region }}
+      register: stage
+
+    - name: Show API endpoint URL
+      debug:
+        msg: "API Gateway endpoint: https://{{ api_id.stdout }}.execute-api.{{ aws_region }}.amazonaws.com/prod/alerts"

@@ -1,0 +1,6 @@
+aws_region: us-east-1
+aws_account_id: 712395067123
+ec2_ami: ami-0030e4319cbf4dbf2
+instance_type: t3.micro
+key_name: fog-key
+instance_name: fog-node

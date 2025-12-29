@@ -1,0 +1,44 @@
+---
+- name: Configure Fog Node
+  hosts: fog
+  become: yes
+  gather_facts: yes
+
+  tasks:
+
+    - name: Update system
+      apt:
+        update_cache: yes
+        upgrade: yes
+
+    - name: Install Python and pip
+      apt:
+        name:
+          - python3
+          - python3-pip
+          - python3-venv
+        state: present
+
+    - name: Install required Python libraries
+      pip:
+        name:
+          - requests
+          - psutil
+        executable: pip3
+
+    - name: Create Fog directory
+      file:
+        path: /opt/fog
+        state: directory
+        mode: '0755'
+
+    - name: Copy updated Fog node script
+      copy:
+        src: ../roles/fog/files/fog_node.py
+        dest: /opt/fog/fog_node.py
+        mode: '0755'
+
+    - name: Restart Fog node service
+      systemd:
+        name: fog_node
+        state: restarted

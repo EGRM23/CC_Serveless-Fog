@@ -1,0 +1,84 @@
+---
+- name: Provision Cloud Infra for Fog Alerts
+  hosts: localhost
+  connection: local
+  gather_facts: no
+  vars_files:
+    - ../vars/aws-vars.yml
+
+  collections:
+    - community.aws
+
+  tasks:
+
+    # ----------------------------
+    # Crear tabla DynamoDB
+    # ----------------------------
+    - name: Create DynamoDB table for Fog alerts
+      community.aws.dynamodb_table:
+        name: fog_alerts
+        hash_key_name: alert_id
+        hash_key_type: STRING
+        read_capacity: 5
+        write_capacity: 5
+        state: present
+      register: dynamo_table
+
+    # ----------------------------
+    # Crear Lambda execution role
+    # ----------------------------
+    - name: Create Lambda execution role
+      community.aws.iam_role:
+        name: lambda-fog-role
+        assume_role_policy_document: |
+          {
+            "Version": "2012-10-17",
+            "Statement": [{
+              "Effect": "Allow",
+              "Principal": {"Service": "lambda.amazonaws.com"},
+              "Action": "sts:AssumeRole"
+            }]
+          }
+        state: present
+      register: lambda_role
+
+    # ----------------------------
+    # Attach policy using amazon.aws (cross collection workaround)
+    # ----------------------------
+    - name: Attach DynamoDB full access policy to Lambda role
+      community.aws.iam_role:
+        name: lambda-fog-role
+        assume_role_policy_document: |
+          {
+            "Version": "2012-10-17",
+            "Statement": [{
+              "Effect": "Allow",
+              "Principal": {"Service": "lambda.amazonaws.com"},
+              "Action": "sts:AssumeRole"
+            }]
+          }
+        managed_policy:
+          - arn:aws:iam::aws:policy/AmazonDynamoDBFullAccess
+          - arn:aws:iam::aws:policy/CloudWatchLogsFullAccess
+        state: present
+      register: lambda_role
+
+    # ----------------------------
+    # Crear Lambda function
+    # ----------------------------
+    - name: Create Lambda function to process Fog events
+      community.aws.lambda:
+        name: process_fog_event
+        state: present
+        runtime: python3.11
+        handler: lambda_function.lambda_handler
+        role: "{{ lambda_role.iam_role.arn }}"
+        zip_file: ../roles/fog/files/lambda_fog.zip
+        environment_variables:
+          TABLE_NAME: fog_alerts
+        timeout: 10
+      register: lambda_function
+
+    - name: Inspect lambda_function variable
+      debug:
+        var: lambda_function
